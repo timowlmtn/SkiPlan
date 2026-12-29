@@ -4,38 +4,19 @@ import json
 import logging
 from pathlib import Path
 import re
-import struct
-import subprocess
-import tempfile
-from urllib.error import HTTPError
-from urllib.parse import urlencode
-from urllib.request import Request, urlopen
-from uuid import uuid4
 from xml.sax.saxutils import escape, quoteattr
 from zipfile import ZIP_DEFLATED, ZipFile
 
-from calendar_outlook import MARKDOWN_NAME, SVG_NAME
+from calendar_outlook import MARKDOWN_NAME
+from google_browser import BrowserPublishError, browser_login, browser_status, replace_document
 
 LOG = logging.getLogger(__name__)
 ROOT = Path(__file__).resolve().parents[1]
 CONFIG_NAME = "google-outlook.json"
-DOCX_MIME = "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
-DOCS_MIME = "application/vnd.google-apps.document"
 WORD = "http://schemas.openxmlformats.org/wordprocessingml/2006/main"
 OFFICE_RELS = "http://schemas.openxmlformats.org/officeDocument/2006/relationships"
 PACKAGE_RELS = "http://schemas.openxmlformats.org/package/2006/relationships"
 AIRBNB_LINK = re.compile(r"\[([^\]]+)\]\((https://www\.airbnb\.com/[^)]+)\)")
-RASTERIZER = """
-import AppKit
-let input = URL(fileURLWithPath: CommandLine.arguments[1])
-let output = URL(fileURLWithPath: CommandLine.arguments[2])
-guard let image = NSImage(contentsOf: input),
-      let bytes = image.tiffRepresentation,
-      let bitmap = NSBitmapImageRep(data: bytes),
-      let png = bitmap.representation(using: .png, properties: [:])
-else { exit(1) }
-try png.write(to: output)
-"""
 
 
 def read_calendar_report(path):
@@ -52,21 +33,6 @@ def read_calendar_report(path):
     return title, heading, [rows[0], *rows[2:]]
 
 
-def outlook_png(svg_path, scratch):
-    # AppKit draws SVG anchors without their nested text. Preserve those labels in the picture.
-    svg = re.sub(r"</?a\b[^>]*>", "", svg_path.read_text(encoding="utf-8"))
-    image_source = scratch / "outlook.svg"
-    image_file = scratch / "outlook.png"
-    image_source.write_text(svg, encoding="utf-8")
-    module_cache = svg_path.parent / ".build" / "swift-cache"
-    module_cache.mkdir(parents=True, exist_ok=True)
-    subprocess.run(
-        ["swift", "-module-cache-path", str(module_cache), "-e", RASTERIZER, str(image_source), str(image_file)],
-        capture_output=True, check=True, timeout=90,
-    )
-    return image_file.read_bytes()
-
-
 def paragraph(content, size=20, *, strong=False, color="172F40", link=None):
     properties = f'<w:color w:val="{color}"/><w:sz w:val="{size}"/>'
     if strong:
@@ -77,26 +43,6 @@ def paragraph(content, size=20, *, strong=False, color="172F40", link=None):
     if link:
         run = f'<w:hyperlink r:id="{link}">{run}</w:hyperlink>'
     return f'<w:p><w:pPr><w:spacing w:after="65"/></w:pPr>{run}</w:p>'
-
-
-def preview_xml(png):
-    pixel_width, pixel_height = struct.unpack(">II", png[16:24])
-    width = min(8250000, 6860000 * pixel_width // pixel_height)
-    height = width * pixel_height // pixel_width
-    return f"""
-    <w:p><w:pPr><w:jc w:val="center"/></w:pPr><w:r><w:drawing>
-      <wp:inline><wp:extent cx="{width}" cy="{height}"/>
-        <wp:docPr id="1" name="Ski outlook illustration" descr="Illustrated calendar outlook; editable table follows."/>
-        <a:graphic><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/picture">
-          <pic:pic><pic:nvPicPr><pic:cNvPr id="1" name="outlook.png"/><pic:cNvPicPr/></pic:nvPicPr>
-            <pic:blipFill><a:blip r:embed="image"/><a:stretch><a:fillRect/></a:stretch></pic:blipFill>
-            <pic:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="{width}" cy="{height}"/></a:xfrm>
-              <a:prstGeom prst="rect"><a:avLst/></a:prstGeom></pic:spPr>
-          </pic:pic>
-        </a:graphicData></a:graphic>
-      </wp:inline>
-    </w:drawing></w:r></w:p>
-    """
 
 
 def table_xml(rows, relationships):
@@ -130,16 +76,10 @@ def table_xml(rows, relationships):
 
 def make_docx(report_dir, destination):
     title, heading, rows = read_calendar_report(report_dir / MARKDOWN_NAME)
-    with tempfile.TemporaryDirectory(prefix="skiplan-card-") as directory:
-        png = outlook_png(report_dir / SVG_NAME, Path(directory))
-    relationships = [f'<Relationship Id="image" Type="{OFFICE_RELS}/image" Target="media/outlook.png"/>']
+    relationships = []
     table = table_xml(rows, relationships)
-    document = f"""<w:document xmlns:w="{WORD}" xmlns:r="{OFFICE_RELS}"
-        xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing"
-        xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"
-        xmlns:pic="http://schemas.openxmlformats.org/drawingml/2006/picture">
-        <w:body>{preview_xml(png)}
-          <w:p><w:r><w:br w:type="page"/></w:r></w:p>
+    document = f"""<w:document xmlns:w="{WORD}" xmlns:r="{OFFICE_RELS}">
+        <w:body>
           {paragraph(title, 36, strong=True)}
           {''.join(paragraph(line) for line in heading)}
           {table}
@@ -151,7 +91,6 @@ def make_docx(report_dir, destination):
         archive.writestr("[Content_Types].xml",
                          '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">'
                          '<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>'
-                         '<Default Extension="png" ContentType="image/png"/>'
                          '<Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.'
                          'wordprocessingml.document.main+xml"/></Types>')
         archive.writestr("_rels/.rels", f'<Relationships xmlns="{PACKAGE_RELS}">'
@@ -160,73 +99,61 @@ def make_docx(report_dir, destination):
         archive.writestr("word/document.xml", document)
         archive.writestr("word/_rels/document.xml.rels", f'<Relationships xmlns="{PACKAGE_RELS}">'
                          f'{"".join(relationships)}</Relationships>')
-        archive.writestr("word/media/outlook.png", png)
 
 
-def google_token():
-    token = subprocess.run(
-        ["gcloud", "auth", "application-default", "print-access-token", "--quiet"],
-        capture_output=True, check=True, text=True, timeout=20,
-    ).stdout.strip()
-    if not token:
-        raise ValueError("Google authorization returned no access token.")
-    return token
+def browser_content(report_dir):
+    title, heading, rows = read_calendar_report(report_dir / MARKDOWN_NAME)
+    html = [f"<h1>{escape(title)}</h1>", *(f"<p>{escape(line)}</p>" for line in heading),
+            '<table style="border-collapse: collapse">']
+    text = [title, *heading]
+    links = []
+    for index, row in enumerate(rows):
+        tag = "th" if index == 0 else "td"
+        html.append("<tr>")
+        for cell in row:
+            parts = []
+            for line in cell.split("<br>"):
+                match = AIRBNB_LINK.fullmatch(line)
+                if match:
+                    label, url = match.groups()
+                    links.append(url)
+                    parts.append(f"<a href={quoteattr(url)}>{escape(label)}</a>")
+                    text.append(label)
+                else:
+                    parts.append(escape(line))
+                    text.append(line)
+            html.append(
+                f'<{tag} style="border: 1px solid #89959c; padding: 5px; vertical-align: top">'
+                + "<br>".join(parts) + f"</{tag}>"
+            )
+        html.append("</tr>")
+    html.append("</table>")
+    return "".join(html), "\n".join(text), links
 
 
-def google_request(url, token, **kwargs):
-    request = Request(url, **kwargs)
-    request.add_unredirected_header("Authorization", f"Bearer {token}")
-    with urlopen(request, timeout=30) as response:
-        return json.load(response)
-
-
-def update_document(document_id, folder_id, token, docx):
-    endpoint = f"https://www.googleapis.com/drive/v3/files/{document_id}"
-    params = urlencode({"fields": "id,mimeType,parents", "supportsAllDrives": "true"})
-    current = google_request(f"{endpoint}?{params}", token)
-    if (current.get("id") != document_id or current.get("mimeType") != DOCS_MIME
-            or folder_id not in current.get("parents", [])):
-        raise ValueError("The configured Google Doc is no longer in the SkiPlan folder.")
-
-    boundary = uuid4().hex
-    metadata = json.dumps({"mimeType": DOCS_MIME}).encode()
-    payload = (
-        f"--{boundary}\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n".encode()
-        + metadata + f"\r\n--{boundary}\r\nContent-Type: {DOCX_MIME}\r\n\r\n".encode()
-        + docx + f"\r\n--{boundary}--\r\n".encode()
-    )
-    params = urlencode({"uploadType": "multipart", "fields": "id,mimeType,webViewLink", "supportsAllDrives": "true"})
-    result = google_request(f"https://www.googleapis.com/upload/drive/v3/files/{document_id}?{params}", token,
-                            method="PATCH", data=payload,
-                            headers={"Content-Type": f"multipart/related; boundary={boundary}"})
-    if result.get("id") != document_id or result.get("mimeType") != DOCS_MIME:
-        raise ValueError("Google did not confirm an in-place update of the native document.")
-    return result.get("webViewLink")
+def read_publish_config(report_dir):
+    config = json.loads((report_dir / ".build" / CONFIG_NAME).read_text(encoding="utf-8"))
+    document_id, folder_id = config["document_id"], config.get("folder_id")
+    if not isinstance(document_id, str) or not re.fullmatch(r"[A-Za-z0-9_-]+", document_id):
+        raise ValueError("Invalid Google document ID.")
+    if folder_id is not None and (not isinstance(folder_id, str) or not re.fullmatch(r"[A-Za-z0-9_-]+", folder_id)):
+        raise ValueError("Invalid Google Drive folder ID.")
+    return document_id, folder_id
 
 
 def publish_if_configured(report_dir):
-    config_path = report_dir / ".build" / CONFIG_NAME
-    if not config_path.is_file():
+    if not (report_dir / ".build" / CONFIG_NAME).is_file():
         return False
     try:
-        config = json.loads(config_path.read_text(encoding="utf-8"))
-        document_id, folder_id = config["document_id"], config["folder_id"]
-        if not all(isinstance(value, str) and re.fullmatch(r"[A-Za-z0-9_-]+", value)
-                   for value in (document_id, folder_id)):
-            raise ValueError("Invalid Google document or folder ID.")
-        token = google_token()
-        with tempfile.TemporaryDirectory(prefix="skiplan-docx-") as directory:
-            docx = Path(directory) / "outlook.docx"
-            make_docx(report_dir, docx)
-            url = update_document(document_id, folder_id, token, docx.read_bytes())
-    except HTTPError as exc:
-        LOG.warning("Google Docs update failed (HTTP %s). Local outlook files were saved.", exc.code)
-    except FileNotFoundError as exc:
-        LOG.warning("Google Docs update needs %s. Local outlook files were saved.", exc.filename)
-    except (ValueError, KeyError, OSError, subprocess.SubprocessError):
-        LOG.warning("Google Docs update failed. Check local Google authorization and the outlook files.")
+        document_id, folder_id = read_publish_config(report_dir)
+        html, text, links = browser_content(report_dir)
+        url = replace_document(document_id, folder_id, html, text, links)
+    except BrowserPublishError as exc:
+        LOG.warning("Google Docs update could not be confirmed. %s Local outlook files were saved.", exc)
+    except (ValueError, KeyError, OSError):
+        LOG.warning("Google Docs update failed. Check the publishing configuration and local outlook files.")
     else:
-        LOG.info("Published the refreshed calendar outlook%s", f" to {url}" if url else "")
+        LOG.info("Published the refreshed calendar outlook to %s", url)
         return True
     return False
 
@@ -236,11 +163,26 @@ if __name__ == "__main__":
     parser.add_argument("--report-dir", type=Path, default=ROOT)
     action = parser.add_mutually_exclusive_group(required=True)
     action.add_argument("--docx", type=Path, help="Write a Google Docs import file.")
-    action.add_argument("--publish", action="store_true", help="Update the configured Google Doc.")
+    action.add_argument("--publish", action="store_true", help="Update the configured Google Doc in Chrome.")
+    action.add_argument("--browser-login", action="store_true", help="Sign in to Google in the SkiPlan Chrome profile.")
+    action.add_argument("--browser-status", action="store_true", help="Show when the saved Chrome confirmation expires.")
     args = parser.parse_args()
-    if args.publish:
+    if args.browser_status:
+        browser_status()
+    elif args.publish or args.browser_login:
         logging.basicConfig(level=logging.INFO, format="%(levelname)s %(message)s")
         if not (args.report_dir / ".build" / CONFIG_NAME).is_file():
             parser.error(f"Configure .build/{CONFIG_NAME} first")
-        raise SystemExit(0 if publish_if_configured(args.report_dir) else 1)
-    make_docx(args.report_dir, args.docx)
+        if args.browser_login:
+            try:
+                logging.getLogger().addHandler(
+                    logging.FileHandler(args.report_dir / ".build" / "planner.log", encoding="utf-8")
+                )
+                document_id, _ = read_publish_config(args.report_dir)
+                browser_login(document_id)
+            except (BrowserPublishError, ValueError, KeyError, OSError) as exc:
+                parser.exit(1, f"Google browser login failed: {exc}\n")
+        else:
+            raise SystemExit(0 if publish_if_configured(args.report_dir) else 1)
+    else:
+        make_docx(args.report_dir, args.docx)

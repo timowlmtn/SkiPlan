@@ -5,6 +5,7 @@ SkiPlan compares four weekends for lift-served downhill skiing. Set `starting_po
 ## Run from this folder
 
 ```sh
+make requirements
 make
 ```
 
@@ -12,7 +13,7 @@ The Python planner applies the snow, terrain and travel rules to produce a **Boo
 
 Progress and results appear in the terminal and are appended to `.build/planner.log`. Look for ❄️ forecast coverage, 🏔️ epic powder potential, 🚗 travel windows and the booking verdict. Run `python3 scripts/forecast.py --verbose` to also see resort-day weather and warnings, plus detailed source coverage.
 
-Use Python 3.10+ with timezone data, Make, and Ruby’s standard library for YAML.
+Use Python 3.10+ and Make. `make requirements` installs the Python dependencies in `.venv` by default. Set `PYTHON` to use another environment.
 
 - **Book travel** requires fresh weather data, a qualifying day within three days and usable NWS windows for both drives and ski hours. The planner ranks bookable days by the same rules as the weekend outlook.
 - **Hold off on booking** covers incomplete evidence, blocked or unverified travel windows, and qualifying ski days outside the booking window.
@@ -60,22 +61,26 @@ Open **SKI-EVENT.md** to review the earliest qualifying weekend's best day or th
 
 ## Calendar outlook
 
-`make` generates [CALENDAR-OUTLOOK.md](CALENDAR-OUTLOOK.md) with one column for each of the next three ski weekends and a one-way drive estimate for each resort. Each weekend cell shows Saturday’s snow forecast and a dated Airbnb search for resorts over two hours away. 🎲 Feeling lucky, pal? means there is too little forecast data to rate Saturday’s snow. Searches are normally Friday–Sunday and use the configured guest count. Open [CALENDAR-OUTLOOK.svg](CALENDAR-OUTLOOK.svg) in a browser to use its Airbnb links.
+`make` generates [CALENDAR-OUTLOOK.md](CALENDAR-OUTLOOK.md) with one column for each of the next three ski weekends and a one-way drive estimate for each resort. Each weekend cell shows Saturday’s snow forecast and a dated Airbnb search for resorts over two hours away. 🎲 Feeling lucky, pal? means there is too little forecast data to rate Saturday’s snow. Searches are normally Friday–Sunday and use the configured guest count.
 
-The `.ics` file contains a tentative ski day when one qualifies. Otherwise it holds the Airbnb planning dates from check-in through the final night, with the ski recommendation, drive times and search links. Both events are marked free. In Google Calendar on a computer, use **Settings → Import & export** to import `SKI-EVENT.ics` when you decide to add the event. On macOS, open the `.ics` file or use `python3 scripts/calendar_note.py` to preview a qualifying ski day. The SVG is a separate browser preview. [Google Calendar import help](https://support.google.com/calendar/answer/37118) · [EventKit notes](https://developer.apple.com/documentation/eventkit/ekcalendaritem/notes)
+The `.ics` file contains a tentative ski day when one qualifies. Otherwise it holds the Airbnb planning dates from check-in through the final night, with the ski recommendation, drive times and search links. Both events are marked free. In Google Calendar on a computer, use **Settings → Import & export** to import `SKI-EVENT.ics` when you decide to add the event. On macOS, open the `.ics` file or use `python3 scripts/calendar_note.py` to preview a qualifying ski day. [Google Calendar import help](https://support.google.com/calendar/answer/37118) · [EventKit notes](https://developer.apple.com/documentation/eventkit/ekcalendaritem/notes)
 
 The event’s optional SkiPlan chat link opens the local project in the Mac desktop app. [Codex deep-link documentation](https://learn.chatgpt.com/docs/app/commands#deep-links)
 
 ## Publish the calendar outlook to Google Docs
 
-When `.build/google-outlook.json` contains the native `document_id` and its `folder_id`, `make` publishes after writing the local reports. Python embeds a rendered copy of the SVG and converts the same Markdown table into an editable Google Docs table with clickable Airbnb links. It replaces the contents of the configured Doc in place. Use the local report as the source for edits.
+When `.build/google-outlook.json` contains the native `document_id`, `make` publishes after writing the local reports. If the configuration also contains a `folder_id`, SkiPlan verifies the document in that Drive folder before editing. Selenium opens the configured Google Doc in Chrome and replaces its contents with the Markdown outlook as an editable table with clickable Airbnb links. Use the local report as the source for edits.
 
-For unattended refreshes from this Mac, install the Google Cloud CLI and enable the Drive API on the project for a desktop OAuth client. Keep the client JSON outside the repository. Authorize a Google account that can edit the document, then test publication with the existing local report. The connected Google Docs integration and local Terminal use separate credentials. [Google Application Default Credentials](https://cloud.google.com/docs/authentication/application-default-credentials) · [Drive upload and conversion](https://developers.google.com/workspace/drive/api/guides/manage-uploads)
+Install Google Chrome and run `make browser-login`. SkiPlan reuses its dedicated Chrome profile if it can already edit the Google Doc. If Google asks you to sign in, use an account that can edit the document. SkiPlan closes its sign-in window once it verifies access. Run `make tokens` to see the last confirmation, its 72-hour deadline, and the time remaining. Chrome manages the Google session separately. SkiPlan also logs confirmations in `.build/planner.log`. Run `make browser-login` again when SkiPlan needs confirmation or Google asks you to sign back in. [Selenium for Chrome](https://www.selenium.dev/documentation/webdriver/browsers/chrome/)
 
 ```sh
-gcloud auth application-default login \
-  --client-id-file /path/to/desktop-client.json \
-  --scopes https://www.googleapis.com/auth/drive
-python3 scripts/publish_outlook.py --publish
+make requirements
+make browser-login
+make tokens
+.venv/bin/python scripts/publish_outlook.py --publish
 ```
+
+## Schedule a daily refresh on macOS
+
+Run `make install-daily-refresh` to install a user cron job for 7 p.m. every day, Mac local time. A run is skipped if the Mac is off or asleep at 7 p.m. Rerunning the installer keeps one SkiPlan entry and preserves your other cron jobs. It writes cron output to `.build/daily-refresh.log`. The scheduled run generates the local reports and can publish to Google Docs when the browser authorization is still within its 72-hour window.
 

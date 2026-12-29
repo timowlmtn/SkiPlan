@@ -19,7 +19,7 @@ from zoneinfo import ZoneInfo
 
 from analyze import advise, ranking_key, recommendation_text
 from calendar_outlook import (
-    MARKDOWN_NAME, SVG_NAME, add_calendar_details, calendar_markdown, calendar_rows, calendar_svg, calendar_weekends,
+    MARKDOWN_NAME, add_calendar_details, calendar_markdown, calendar_rows, calendar_weekends,
 )
 from drive_times import drive_time_table
 from lodging import lodging_searches, lodging_sections, lodging_stay
@@ -73,16 +73,24 @@ class VisibleText(HTMLParser):
 
 def load_config(path):
     try:
-        result = subprocess.run(
-            ["ruby", "-ryaml", "-rjson", "-e", "puts JSON.generate(YAML.safe_load(File.read(ARGV.fetch(0))))",
-             str(path)],
-            capture_output=True, text=True, check=True,
-        )
-    except FileNotFoundError:
-        raise SystemExit("Ruby is required to read resorts.yaml. Install Ruby or use the macOS system Ruby.")
-    except subprocess.CalledProcessError as exc:
-        raise SystemExit(f"Could not read {path.name}: {exc.stderr.strip()}")
-    config = json.loads(result.stdout)
+        import yaml
+    except ImportError:
+        try:
+            result = subprocess.run(
+                ["ruby", "-ryaml", "-rjson", "-e", "puts JSON.generate(YAML.safe_load(File.read(ARGV.fetch(0))))",
+                 str(path)],
+                capture_output=True, text=True, check=True,
+            )
+        except FileNotFoundError:
+            raise SystemExit("Run make requirements to install PyYAML.") from None
+        except subprocess.CalledProcessError as exc:
+            raise SystemExit(f"Could not read {path.name}: {exc.stderr.strip()}") from None
+        config = json.loads(result.stdout)
+    else:
+        try:
+            config = yaml.safe_load(path.read_text(encoding="utf-8"))
+        except (OSError, yaml.YAMLError) as exc:
+            raise SystemExit(f"Could not read {path.name}: {exc}") from None
     if not isinstance(config, dict):
         raise SystemExit(f"{path.name} must contain a starting_point and a resorts list.")
     starting_point = config.get("starting_point", "Lincoln, RI")
@@ -710,8 +718,7 @@ def main():
                                 run_time.date(), stay[2])
     calendar_args = (columns, starting_point, evidence["as_of"], stay[2])
     write(args.output / MARKDOWN_NAME, calendar_markdown(*calendar_args))
-    write(args.output / SVG_NAME, calendar_svg(*calendar_args))
-    LOG.info("🗓️ Wrote %s and %s", MARKDOWN_NAME, SVG_NAME)
+    LOG.info("🗓️ Wrote %s", MARKDOWN_NAME)
     if next_pick:
         event, ics = render_event(next_pick, evidence["as_of"], run_time)
         event_line = "🗓️  Tentative ski day available in SKI-EVENT.ics"
