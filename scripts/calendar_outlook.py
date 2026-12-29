@@ -90,10 +90,11 @@ def add_calendar_details(picks, rows, resorts, origin, estimates_from, stay, tod
         }
 
 
-def calendar_markdown(columns, origin, checked, adults):
+def calendar_markdown(columns, origin, checked, adults, *, generated_at):
     headings = ("Resort", "One-way drive", *(column.heading for column in columns))
     guests = f"{adults} {'adult' if adults == 1 else 'adults'}"
-    lines = ["# Ski calendar outlook", "", f"From {origin} · Evidence dated {checked} Eastern",
+    lines = ["# Ski calendar outlook", "", f"Outlook generated {generated_at:%Y-%m-%d %H:%M:%S %Z}",
+             f"From {origin} · Evidence dated {checked} Eastern",
              f"Saturday snow forecasts · Airbnb searches for {guests}", "",
              f"| {' | '.join(headings)} |", "| --- | --- | --- | --- | --- |"]
     for rows in zip(*(column.rows for column in columns)):

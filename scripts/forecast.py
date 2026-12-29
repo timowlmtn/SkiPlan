@@ -716,8 +716,10 @@ def main():
                          decision["option"], recommendation[0])
     columns = calendar_weekends(resorts, starting_point, estimates_from, summaries, weekends(run_time.date())[:3],
                                 run_time.date(), stay[2])
-    calendar_args = (columns, starting_point, evidence["as_of"], stay[2])
-    write(args.output / MARKDOWN_NAME, calendar_markdown(*calendar_args))
+    generated_at = now()
+    write(args.output / MARKDOWN_NAME, calendar_markdown(
+        columns, starting_point, evidence["as_of"], stay[2], generated_at=generated_at,
+    ))
     LOG.info("🗓️ Wrote %s", MARKDOWN_NAME)
     if next_pick:
         event, ics = render_event(next_pick, evidence["as_of"], run_time)

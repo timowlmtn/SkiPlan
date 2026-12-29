@@ -8,7 +8,7 @@ from xml.sax.saxutils import escape, quoteattr
 from zipfile import ZIP_DEFLATED, ZipFile
 
 from calendar_outlook import MARKDOWN_NAME
-from google_browser import BrowserPublishError, browser_login, browser_status, replace_document
+from google_browser import BrowserPublishError, replace_document
 
 LOG = logging.getLogger(__name__)
 ROOT = Path(__file__).resolve().parents[1]
@@ -143,6 +143,7 @@ def read_publish_config(report_dir):
 
 def publish_if_configured(report_dir):
     if not (report_dir / ".build" / CONFIG_NAME).is_file():
+        LOG.info("Google Docs publishing skipped. Set the destination in .build/%s.", CONFIG_NAME)
         return False
     try:
         document_id, folder_id = read_publish_config(report_dir)
@@ -163,26 +164,12 @@ if __name__ == "__main__":
     parser.add_argument("--report-dir", type=Path, default=ROOT)
     action = parser.add_mutually_exclusive_group(required=True)
     action.add_argument("--docx", type=Path, help="Write a Google Docs import file.")
-    action.add_argument("--publish", action="store_true", help="Update the configured Google Doc in Chrome.")
-    action.add_argument("--browser-login", action="store_true", help="Sign in to Google in the SkiPlan Chrome profile.")
-    action.add_argument("--browser-status", action="store_true", help="Show when the saved Chrome confirmation expires.")
+    action.add_argument("--publish", action="store_true", help="Update the configured Google Doc through Playwright.")
     args = parser.parse_args()
-    if args.browser_status:
-        browser_status()
-    elif args.publish or args.browser_login:
+    if args.publish:
         logging.basicConfig(level=logging.INFO, format="%(levelname)s %(message)s")
         if not (args.report_dir / ".build" / CONFIG_NAME).is_file():
             parser.error(f"Configure .build/{CONFIG_NAME} first")
-        if args.browser_login:
-            try:
-                logging.getLogger().addHandler(
-                    logging.FileHandler(args.report_dir / ".build" / "planner.log", encoding="utf-8")
-                )
-                document_id, _ = read_publish_config(args.report_dir)
-                browser_login(document_id)
-            except (BrowserPublishError, ValueError, KeyError, OSError) as exc:
-                parser.exit(1, f"Google browser login failed: {exc}\n")
-        else:
-            raise SystemExit(0 if publish_if_configured(args.report_dir) else 1)
+        raise SystemExit(0 if publish_if_configured(args.report_dir) else 1)
     else:
         make_docx(args.report_dir, args.docx)

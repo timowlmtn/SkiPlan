@@ -69,18 +69,19 @@ The event’s optional SkiPlan chat link opens the local project in the Mac desk
 
 ## Publish the calendar outlook to Google Docs
 
-When `.build/google-outlook.json` contains the native `document_id`, `make` publishes after writing the local reports. If the configuration also contains a `folder_id`, SkiPlan verifies the document in that Drive folder before editing. Selenium opens the configured Google Doc in Chrome and replaces its contents with the Markdown outlook as an editable table with clickable Airbnb links. Use the local report as the source for edits.
+When `.build/google-outlook.json` contains the native `document_id`, `make` publishes after writing the local reports. If the configuration also contains a `folder_id`, SkiPlan verifies the document in that Drive folder before editing. Playwright opens the configured Google Doc in Chrome and replaces its contents with an editable outlook table, clickable Airbnb links, and the report's generation timestamp in Eastern time. The report lists the weather evidence date separately. Use the local report as the source for edits.
 
-Install Google Chrome and run `make browser-login`. SkiPlan reuses its dedicated Chrome profile if it can already edit the Google Doc. If Google asks you to sign in, use an account that can edit the document. SkiPlan closes its sign-in window once it verifies access. Run `make tokens` to see the last confirmation, its 72-hour deadline, and the time remaining. Chrome manages the Google session separately. SkiPlan also logs confirmations in `.build/planner.log`. Run `make browser-login` again when SkiPlan needs confirmation or Google asks you to sign back in. [Selenium for Chrome](https://www.selenium.dev/documentation/webdriver/browsers/chrome/)
+Install Google Chrome in `/Applications` and run `make tokens` to verify the `google_login` in `resorts.yaml`. If you need to sign in, SkiPlan opens a regular Chrome window with its dedicated profile. Use the configured account, which needs edit access to the target Doc. When My Drive opens, quit the SkiPlan Chrome instance with **Command-Q**. Playwright then verifies the account and uses that profile for publishing. [Google's supported browser guidance](https://support.google.com/accounts/answer/7675428)
+
+`make tokens` shows the earliest expiration Chrome reports for the Google sign-in cookies. Google can ask you to sign in sooner. If the last recorded cookie expiration has passed, SkiPlan reports when it expired before opening Chrome.
 
 ```sh
 make requirements
-make browser-login
 make tokens
 .venv/bin/python scripts/publish_outlook.py --publish
 ```
 
 ## Schedule a daily refresh on macOS
 
-Run `make install-daily-refresh` to install a user cron job for 7 p.m. every day, Mac local time. A run is skipped if the Mac is off or asleep at 7 p.m. Rerunning the installer keeps one SkiPlan entry and preserves your other cron jobs. It writes cron output to `.build/daily-refresh.log`. The scheduled run generates the local reports and can publish to Google Docs when the browser authorization is still within its 72-hour window.
+Run `make install-daily-refresh` to install a user cron job for 7 p.m. every day, Mac local time. A run is skipped if the Mac is off or asleep at 7 p.m. Rerunning the installer keeps one SkiPlan entry and preserves your other cron jobs. It writes cron output to `.build/daily-refresh.log`. The scheduled run generates the local reports and publishes to the configured Google Doc when the saved Google session is active. If publishing reports a sign-in problem, run `make tokens` again.
 
