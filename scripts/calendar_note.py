@@ -52,7 +52,7 @@ def main():
             if in_range and morning and pick.get("reason"):
                 break
         else:
-            print("No ski day qualifies for a calendar note. See OUTLOOK.md.")
+            print("No ski day qualifies. See CALENDAR-OUTLOOK.md to choose dates or import the tentative stay from SKI-EVENT.ics.")
             return
         event_title = title(pick)
         event_notes = notes(pick, evidence["as_of"])

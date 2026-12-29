@@ -62,7 +62,7 @@ def window(points, day, first, last, now):
     end = dt.datetime.combine(day, dt.time(last), tzinfo=now.tzinfo)
     label = f"{day:%a %b %d} {first:02d}:00–{last:02d}:00 ET"
     if end <= now:
-        return {"window": label, "level": "unknown", "findings": ["Window already passed."]}
+        return {"window": label, "level": "unknown", "complete": False, "findings": ["Window already passed."]}
     start = max(start, now)
     severe, caution, missing = [], [], []
     conditions = []
@@ -97,7 +97,8 @@ def window(points, day, first, last, now):
             if not any(item["source"] == alert["source"] for item in alerts):
                 alerts.append(alert)
     level = "avoid" if severe else "caution" if caution else "unknown" if missing else "no flag"
-    return {"window": label, "level": level, "findings": list(dict.fromkeys(severe + caution + missing)),
+    return {"window": label, "level": level, "complete": not missing,
+            "findings": list(dict.fromkeys(severe + caution + missing)),
             "conditions": conditions, "alerts": alerts}
 
 
@@ -131,7 +132,8 @@ def itinerary(config, resort, date, nws, now):
     else:
         lodging = "Hold lodging until both drive windows can be verified"
     return {
-        "bookable": all(leg["level"] == "no flag" for leg in selected) and ski["level"] in {"no flag", "caution"}
+        "bookable": all(leg["level"] == "no flag" for leg in selected)
+                    and ski["complete"] and ski["level"] in {"no flag", "caution"}
                     and not ski.get("alerts")
                     and not any(re.search(r"\brain\b|wintry mix", text, re.I) for text in ski.get("conditions", [])),
         "lodging": lodging, "nights": nights, "arrival": arrive, "return": leave, "drive": drive,

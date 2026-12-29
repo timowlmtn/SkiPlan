@@ -1,4 +1,6 @@
 starting_point: Lincoln, RI
+# One-way planning times rounded to five minutes from a Google Maps browser check on Dec 28, 2026.
+drive_estimates_from: Lincoln, RI
 
 # Sampled weather points, not fixed driving directions.
 departure_point: {name: "Lincoln, RI", lat: 41.922, lon: -71.435}
@@ -13,12 +15,14 @@ waypoints:
   St. Johnsbury: {name: "St. Johnsbury, VT", lat: 44.419, lon: -72.015}
   Newport: {name: "Newport, VT", lat: 44.937, lon: -72.205}
 
-# Weather points use approximate on-mountain elevations, in meters.
+# Weather points use approximate on-mountain elevations, in meters. Drive times use drive_to.
 resorts:
   - id: bromley
     route: [Worcester, Greenfield, Brattleboro]
     name: Bromley
     place: Peru, VT
+    drive_to: 3984 Vermont Route 11, Peru, VT 05152
+    drive_minutes: 180
     drive: Southern VT trip
     lat: 43.227
     lon: -72.936
@@ -29,6 +33,8 @@ resorts:
     route: [Worcester, Greenfield, Brattleboro]
     name: Stratton
     place: Stratton Mountain, VT
+    drive_to: 5 Village Lodge Road, Stratton Mountain, VT 05155
+    drive_minutes: 175
     drive: Southern VT trip
     lat: 43.108
     lon: -72.911
@@ -40,6 +46,8 @@ resorts:
     route: [Worcester, Littleton, Concord, Tamworth]
     name: King Pine
     place: Madison, NH
+    drive_to: 1251 Eaton Road, Madison, NH 03849
+    drive_minutes: 175
     drive: Longer NH trip
     lat: 43.869
     lon: -71.089
@@ -51,6 +59,8 @@ resorts:
     route: [Worcester]
     name: Wachusett
     place: Princeton, MA
+    drive_to: 41 Mile Hill Road, Westminster, MA 01473
+    drive_minutes: 60
     drive: Closest option
     lat: 42.493
     lon: -71.887
@@ -62,6 +72,8 @@ resorts:
     prefer_overnight: true
     name: Jay Peak
     place: Jay, VT
+    drive_to: 830 Jay Peak Road, Jay, VT 05859
+    drive_minutes: 270
     drive: Northern VT trip
     lat: 44.925
     lon: -72.521
