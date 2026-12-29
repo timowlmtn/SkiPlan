@@ -1,0 +1,69 @@
+starting_point: Lincoln, RI
+
+# Sampled weather points, not fixed driving directions.
+departure_point: {name: "Lincoln, RI", lat: 41.922, lon: -71.435}
+waypoints:
+  Worcester: {name: "Worcester, MA", lat: 42.2626, lon: -71.8023}
+  Greenfield: {name: "Greenfield, MA", lat: 42.5879, lon: -72.5994}
+  Brattleboro: {name: "Brattleboro, VT", lat: 42.8509, lon: -72.5579}
+  Littleton: {name: "Littleton, MA", lat: 42.5389, lon: -71.4828}
+  Concord: {name: "Concord, NH", lat: 43.2081, lon: -71.5376}
+  Tamworth: {name: "Tamworth, NH", lat: 43.859, lon: -71.263}
+  White River Junction: {name: "White River Junction, VT", lat: 43.648, lon: -72.319}
+  St. Johnsbury: {name: "St. Johnsbury, VT", lat: 44.419, lon: -72.015}
+  Newport: {name: "Newport, VT", lat: 44.937, lon: -72.205}
+
+# Weather points use approximate on-mountain elevations, in meters.
+resorts:
+  - id: bromley
+    route: [Worcester, Greenfield, Brattleboro]
+    name: Bromley
+    place: Peru, VT
+    drive: Southern VT trip
+    lat: 43.227
+    lon: -72.936
+    elevation_m: 750
+    report: https://bromley.com/snow-report
+
+  - id: stratton
+    route: [Worcester, Greenfield, Brattleboro]
+    name: Stratton
+    place: Stratton Mountain, VT
+    drive: Southern VT trip
+    lat: 43.108
+    lon: -72.911
+    elevation_m: 870
+    report: https://www.stratton.com/the-mountain/mountain-report
+    fallback: https://www.onthesnow.com/vermont/stratton-mountain/skireport
+
+  - id: king-pine
+    route: [Worcester, Littleton, Concord, Tamworth]
+    name: King Pine
+    place: Madison, NH
+    drive: Longer NH trip
+    lat: 43.869
+    lon: -71.089
+    elevation_m: 220
+    report: https://www.kingpine.com/the-mountain/snow-report/
+    fallback: https://www.skinh.com/conditions
+
+  - id: wachusett
+    route: [Worcester]
+    name: Wachusett
+    place: Princeton, MA
+    drive: Closest option
+    lat: 42.493
+    lon: -71.887
+    elevation_m: 490
+    report: https://www.wachusett.com/the-mountain/your-visit/snow-report/
+
+  - id: jay-peak
+    route: [Worcester, Greenfield, Brattleboro, White River Junction, St. Johnsbury, Newport]
+    prefer_overnight: true
+    name: Jay Peak
+    place: Jay, VT
+    drive: Northern VT trip
+    lat: 44.925
+    lon: -72.521
+    elevation_m: 900
+    report: https://digital.jaypeakresort.com/conditions/snow-report/
