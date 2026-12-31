@@ -7,13 +7,11 @@ import re
 from urllib.parse import quote, urlencode, urlsplit
 import webbrowser
 
-from drive_times import saved_drive_minutes
-
 LOG = logging.getLogger(__name__)
 QUOTE_FIELDS = {"resort", "check_in", "check_out", "adults", "name", "total_usd", "url"}
 
 
-def lodging_searches(resorts, starting_point, estimates_from, check_in, check_out, adults):
+def lodging_searches(resorts, check_in, check_out, adults):
     # These parameters reproduce the filters selected in Airbnb's search form.
     query = urlencode({
         "checkin": check_in, "checkout": check_out, "adults": adults,
@@ -23,10 +21,11 @@ def lodging_searches(resorts, starting_point, estimates_from, check_in, check_ou
     })
     searches = {}
     for resort in resorts:
-        minutes = saved_drive_minutes(resort, starting_point, estimates_from)
-        if minutes is not None and minutes > 120:
-            place = quote(resort["place"].replace(", ", "--").replace(" ", "-"), safe="-")
-            searches[resort["id"]] = (resort["name"], f"https://www.airbnb.com/s/{place}--United-States/homes?{query}")
+        parts = [part.strip() for part in resort["place"].split(",")]
+        if len(parts) < 3:
+            parts.append("United States")
+        place = "--".join(quote(part.replace(" ", "-"), safe="-") for part in parts)
+        searches[resort["id"]] = (resort["name"], f"https://www.airbnb.com/s/{place}/homes?{query}")
     return searches
 
 
@@ -84,7 +83,7 @@ def stay_label(check_in, check_out, adults):
 
 def lodging_sections(searches, stay, data_dir, open_airbnb=False):
     if not searches:
-        message = "No resorts have a saved drive estimate over two hours from this starting point."
+        message = "No resorts are configured for Airbnb searches."
         return [message], [message]
 
     path = data_dir / "airbnb-quotes.csv"

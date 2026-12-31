@@ -2,6 +2,7 @@
 
 from html.parser import HTMLParser
 import re
+import sys
 from time import monotonic
 from urllib.parse import parse_qs, urlsplit
 
@@ -38,24 +39,21 @@ class ClipboardTable(HTMLParser):
     def __init__(self):
         super().__init__()
         self.count = 0
-        self.depth = 0
+        self.image_count = 0
         self.links = set()
 
     def handle_starttag(self, tag, attrs):
         if tag == "table":
             self.count += 1
-            self.depth += 1
-        if tag == "a" and self.depth:
+        if tag == "img":
+            self.image_count += 1
+        if tag == "a":
             href = dict(attrs).get("href")
             if href:
                 url = urlsplit(href)
                 if url.hostname == "www.google.com" and url.path == "/url":
                     href = parse_qs(url.query).get("q", [href])[0]
                 self.links.add(href)
-
-    def handle_endtag(self, tag):
-        if tag == "table" and self.depth:
-            self.depth -= 1
 
 
 def open_editor(page, document_id):
@@ -76,12 +74,14 @@ def open_editor(page, document_id):
 
 
 def select_document(page):
-    page.keyboard.press("ControlOrMeta+a")
+    # Start outside the table so Select All targets the whole document body.
+    page.keyboard.press("Meta+ArrowUp" if sys.platform == "darwin" else "Control+Home")
     page.keyboard.press("ControlOrMeta+a")
 
 
-def verify_paste(page, plain_text, expected_links):
-    expected_lines = [" ".join(line.split()) for line in plain_text.splitlines()]
+def verify_paste(page, plain_text, expected_links, expected_images):
+    expected_words = plain_text.split()
+    expected_links = set(expected_links)
     deadline = monotonic() + 15
     while monotonic() < deadline:
         page.evaluate('() => navigator.clipboard.writeText("")')
@@ -90,14 +90,13 @@ def verify_paste(page, plain_text, expected_links):
         clipboard = page.evaluate(READ_CLIPBOARD)
         if clipboard:
             text, html = clipboard
-            normalized_text = " ".join(text.split())
             table = ClipboardTable()
             table.feed(html)
-            if (table.count == 1 and table.links.issuperset(expected_links)
-                    and all(line in normalized_text for line in expected_lines)):
+            if (table.count == 1 and table.links == expected_links
+                    and table.image_count == expected_images and text.split() == expected_words):
                 return
         page.wait_for_timeout(250)
-    raise BrowserPublishError("Could not verify the formatted table and links in the Google Doc.")
+    raise BrowserPublishError("The saved Google Doc could not be verified against the complete calendar outlook.")
 
 
 def replace_document(document_id, folder_id, html, plain_text, expected_links):
@@ -114,11 +113,16 @@ def replace_document(document_id, folder_id, html, plain_text, expected_links):
             page.evaluate(WRITE_CLIPBOARD, [html, plain_text])
             editor.click()
             select_document(page)
+            # Replace from a blank paragraph so Docs cannot inherit the previous footer link style.
+            page.keyboard.press("Backspace")
+            page.keyboard.press("ControlOrMeta+\\")
             page.keyboard.press("ControlOrMeta+v")
 
-            verify_paste(page, plain_text, expected_links)
             page.locator('[aria-label*="Document status"], #docs-save-indicator-badge').first.click()
             page.get_by_text(re.compile(r"saved to Drive", re.IGNORECASE)).first.wait_for(timeout=30_000)
+            editor = open_editor(page, document_id)
+            editor.click()
+            verify_paste(page, plain_text, expected_links, html.count("<img "))
     except GoogleSessionError as exc:
         raise BrowserPublishError(str(exc)) from exc
     return f"{DOCS_ORIGIN}/document/d/{document_id}/edit"

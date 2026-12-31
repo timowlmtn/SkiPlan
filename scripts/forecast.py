@@ -26,6 +26,7 @@ from lodging import lodging_searches, lodging_sections, lodging_stay
 from publish_outlook import publish_if_configured
 from ski_event import ROOT, render_event, render_stay_event
 from snow_conditions import CONDITIONS, condition_mix, surface_label, surface_rating
+from snow_history import SOURCE as HISTORY_SOURCE, describe_projection, load_seasons, project_day, weak_start
 from travel import POWDER_SOURCES, ROAD_SOURCES, itinerary, nws_point, travel_points, travel_summary
 
 LOG = logging.getLogger(__name__)
@@ -47,9 +48,16 @@ POWDER_TEMP = 28.0
 POWDER_WIND = 15.0
 MAX_GUST = 35
 RAIN_CODES = {51, 53, 55, 61, 63, 65, 80, 81, 82}
+SNOW_CODES = {71, 73, 75, 77, 85, 86}
 ICE_CODES = {56, 57, 66, 67}
 THUNDER_CODES = {95, 96, 99}
 MONTH = r"(?:Jan(?:uary)?|Feb(?:ruary)?|Mar(?:ch)?|Apr(?:il)?|May|Jun(?:e)?|Jul(?:y)?|Aug(?:ust)?|Sep(?:tember)?|Oct(?:ober)?|Nov(?:ember)?|Dec(?:ember)?)"
+INCHES = r'(\d+(?:\s*[–-]\s*\d+)?)\s*["”]'
+SURFACE = (
+    r"machine groomed|packed powder|powder|variable conditions|"
+    r"loose granular|frozen granular|wet granular|hard ?pack|"
+    r"wet snow|spring conditions|corn snow|icy"
+)
 
 
 class VisibleText(HTMLParser):
@@ -173,16 +181,30 @@ def published(text, today):
 def count(text, label):
     ratio = r"(\d{1,3})\s*(?:/|of)\s*(\d{1,3})"
     patterns = (
-        rf"\b{label}s?\s+Open\s*:?\s*{ratio}\b",
+        rf"\b{label}s?\s+Open\s*:\s*{ratio}\b",
         rf"\bOpen\s+{label}s?\s*:?\s*{ratio}\b",
+        rf"\b{ratio}\s+{label}s?\s+Open\b(?!\s*:)",
+        rf"\b{label}s?\s+Open\s+{ratio}\b",
         rf"\b{ratio}\s+{label}s?\b",
-        rf"\b{label}s?\s+{ratio}\s+{label}s?\s+open",
     )
     for pattern in patterns:
         match = re.search(pattern, text, re.I)
         if match and 0 <= int(match[1]) <= int(match[2]) and int(match[2]):
             return [int(match[1]), int(match[2])]
     return None
+
+
+def reported_surface(text):
+    # Bromley puts the values before their labels. Other reports put labels first.
+    labeled_after = re.search(rf"\b({SURFACE})\s+Primary Surface\s+({SURFACE})\s+Secondary Surface\b", text, re.I)
+    if labeled_after:
+        return " / ".join(labeled_after.groups())
+    primary = re.search(
+        rf"\b(?:Primary Surface\s*:?|(?:Surfaces\s+)?Primary\s*:|Surface\s*:|Conditions\s*:)\s*({SURFACE})\b",
+        text, re.I,
+    )
+    secondary = re.search(rf"\bSecondary(?: Surface)?\s*:?\s*({SURFACE})\b", text, re.I)
+    return " / ".join(match[1] for match in (primary, secondary) if match)
 
 
 def conditions(resort, today):
@@ -200,12 +222,22 @@ def conditions(resort, today):
                 "source": url, "date": published(text, today),
                 "trails": count(text, r"(?:trail|run)"), "lifts": count(text, "lift"),
             }
-            base = re.search(
-                r'\bBase(?: Depth)?\s*:?\s*(\d+(?:\s*[–-]\s*\d+)?)\s*["”]',
-                text, re.I,
-            ) or re.search(r'(\d+(?:\s*[–-]\s*\d+)?)\s*["”]\s*Base Depth', text, re.I)
+            base = re.search(rf'{INCHES}\s+Base Depth\s+{INCHES}\s+Season Snowfall', text, re.I)
+            base = base or re.search(rf'\bBase(?: Depth)?\s*:?\s*{INCHES}', text, re.I)
+            base = base or re.search(rf'{INCHES}\s*Base(?: Depth)?\b', text, re.I)
+            base = base or re.search(rf'\bBase\s+{INCHES}\s+·\s+Mid\b', text, re.I)
             if base:
-                item["note"] = f"{base[1]} in base."
+                depth = re.sub(r"\s*[–-]\s*", "–", base[1])
+                item["base_depth"] = f"{depth} in"
+                item["note"] = f"{item['base_depth']} base."
+            elif "onthesnow.com" in url:
+                mid = re.search(rf'{INCHES}\s+mid-mountain\b', text, re.I)
+                if mid:
+                    item["base_depth"] = f"{mid[1]} in (mid-mountain)"
+                    item["note"] = f"{mid[1]} in mid-mountain depth."
+            surface = reported_surface(text)
+            if surface:
+                item["surface"] = surface
             if "onthesnow.com" in url and not item["trails"]:
                 categories = re.findall(
                     r"\b(?:Beginner|Intermediate|Advanced|Expert)\s+(\d+) of (\d+) open",
@@ -218,7 +250,7 @@ def conditions(resort, today):
             continue
         if item["date"] and item["trails"] and item["lifts"]:
             return item
-        if item["trails"] or item["lifts"] or item["date"]:
+        if any(item.get(field) for field in ("trails", "lifts", "date", "base_depth", "surface")):
             best = item
     best["note"] = (best.get("note", "") + " Incomplete or undated report.").strip()
     if problems:
@@ -229,7 +261,7 @@ def conditions(resort, today):
 def weather(resort):
     url = WEATHER + "?" + urlencode({
         "latitude": resort["lat"], "longitude": resort["lon"],
-        "elevation": resort["elevation_m"], "timezone": str(EASTERN),
+        "elevation": resort["elevation_m"], "timezone": resort.get("timezone", str(EASTERN)),
         "daily": ",".join(FIELDS), "hourly": ",".join([*HOURLY, "wind_speed_10m"]),
         "forecast_days": 16, "past_days": 2, "timeformat": "unixtime",
         "temperature_unit": "fahrenheit", "wind_speed_unit": "mph",
@@ -271,7 +303,8 @@ def regional():
 
 
 def collect(resorts, today, travel_config):
-    points = {p["name"]: p for resort in resorts for p in travel_points(travel_config, resort) if "lat" in p}
+    points = {p["name"]: p for resort in resorts if not resort.get("watch_only")
+              for p in travel_points(travel_config, resort) if "lat" in p}
     LOG.info("❄️ Fetching resort snow reports and Open-Meteo forecasts for %d resorts", len(resorts))
     LOG.info("🚗 Fetching NWS hourly forecasts and active alerts for %d waypoints and resorts", len(points))
     LOG.info("🗺️ Fetching the NOAA CPC week 3–4 outlook")
@@ -317,13 +350,21 @@ def risk_from_daily(day, recent):
     return warnings
 
 
-def assess(date, forecast, current, lag):
+def has_rain(hour):
+    # The model's convective showers field can be positive during snow showers.
+    return (
+        hour["rain"] > 0 or hour["code"] in RAIN_CODES
+        or (hour["showers"] > 0 and hour["snow"] == 0 and hour["code"] not in SNOW_CODES)
+    )
+
+
+def assess(date, forecast, current, lag, timezone=EASTERN):
     daily = forecast["days"]
     day = daily.get(date.isoformat())
     if not day:
         return None, ["Forecast unavailable"], None, None
     previous = [daily.get((date - dt.timedelta(days=i)).isoformat(), {}) for i in (1, 2)]
-    start = int(dt.datetime.combine(date, dt.time(9), tzinfo=EASTERN).timestamp())
+    start = int(dt.datetime.combine(date, dt.time(9), tzinfo=timezone).timestamp())
     values = forecast.get("hours", {})
     # Precipitation timestamps mark the end of the preceding hour.
     history = [values.get(str(t), {}) for t in range(start - 47 * 3600, start + 1, 3600)]
@@ -341,15 +382,20 @@ def assess(date, forecast, current, lag):
     high = max(row["temp"] for row in skiing)
     gust = max(row["gust"] for row in skiing[1:])
     warnings = []
-    wet_or_thawed = False
-    refreeze = False
+    wet_surfaces = set()
+    refreeze_causes = set()
     for row in report_window:
-        refreeze |= wet_or_thawed and row["temp"] <= 32
-        wet_or_thawed |= row["temp"] >= 35 or row["rain"] + row["showers"] > 0 or row["code"] in RAIN_CODES
-    if refreeze:
-        warnings.append("Rain or thaw followed by freezing; ice risk")
+        if row["temp"] <= 32:
+            refreeze_causes.update(wet_surfaces)
+        if row["temp"] >= 35:
+            wet_surfaces.add("thaw")
+        if has_rain(row):
+            wet_surfaces.add("rain")
+    if refreeze_causes:
+        cause = " or ".join(sorted(refreeze_causes)).capitalize()
+        warnings.append(f"{cause} followed by freezing; ice risk")
     freezing_precip = any(row["code"] in ICE_CODES for row in report_window)
-    rain = any(row["rain"] + row["showers"] > 0 or row["code"] in RAIN_CODES for row in skiing[1:])
+    rain = any(has_rain(row) for row in skiing[1:])
     slush, cold = high > 32, high < 10
     fresh, gusty = snow >= FRESH_MIN, gust >= MAX_GUST
     thunder = any(row["code"] in THUNDER_CODES for row in skiing[1:])
@@ -384,12 +430,13 @@ def assess(date, forecast, current, lag):
     dry_powder = (temp_at_snowfall is not None and temp_at_snowfall <= POWDER_TEMP
                   and wind_at_snowfall is not None and wind_at_snowfall <= POWDER_WIND)
     epic = snow >= EPIC_MIN and dry_powder and not powder_blocked
-    rating = surface_rating(freezing_precip=freezing_precip, thunder=thunder, refreeze=refreeze, snow=snow,
+    rating = surface_rating(freezing_precip=freezing_precip, thunder=thunder, refreeze=bool(refreeze_causes), snow=snow,
                             fresh=fresh, slush=slush, rain=rain, gusty=gusty, cold=cold, dry_powder=dry_powder,
                             epic=epic)
     quality = {"snow_by_open_in": snow, "epic": epic, "cold_light_wind": dry_powder,
                "weather_blocked": powder_blocked, "surface": rating,
-               "temp_during_snow_f": temp_at_snowfall, "wind_during_snow_mph": wind_at_snowfall}
+               "temp_during_snow_f": temp_at_snowfall, "wind_during_snow_mph": wind_at_snowfall,
+               "ski_high_f": high}
     reason = (
         f"{surface_label(rating)}. "
         f"{snow:g} in of model-estimated fresh snow in the 48 hours ending at 9 am, "
@@ -431,7 +478,7 @@ def terminal_warning(warning):
     return f"⚠️ {warning}"
 
 
-def render(resorts, evidence, run_time, starting_point, travel_config):
+def render(resorts, evidence, run_time, starting_point, travel_config, history=None):
     today = dt.date.fromisoformat(evidence["as_of"])
     outlook = evidence["regional"]
     terminal = [
@@ -469,6 +516,7 @@ def render(resorts, evidence, run_time, starting_point, travel_config):
         regional_days = []
         terminal_details = []
         options = []
+        projections = {}
         for date in (saturday, sunday):
             if outlook.get("start", "9999") <= date.isoformat() <= outlook.get("end", "") and date >= today:
                 regional_days.append(date.strftime("%a"))
@@ -476,6 +524,9 @@ def render(resorts, evidence, run_time, starting_point, travel_config):
                     "|---|---|---|"]
         for resort in resorts:
             entry = evidence["resorts"][resort["id"]]
+            watch_only = resort.get("watch_only", False)
+            timezone = ZoneInfo(resort["timezone"]) if "timezone" in resort else EASTERN
+            local_run_time = run_time.astimezone(timezone) if run_time else None
             current = entry["conditions"].copy()
             if current.get("date"):
                 current["age"] = (today - dt.date.fromisoformat(current["date"])).days
@@ -487,16 +538,26 @@ def render(resorts, evidence, run_time, starting_point, travel_config):
                 day = forecast["days"].get(date.isoformat()) if lag >= 0 else None
                 has_daily |= bool(day)
                 has_near |= bool(day and lag <= 7)
-                score, warnings, reason, quality = assess(date, forecast, current, lag) if day else (None, [], None, None)
-                trip = itinerary(travel_config, resort, date, evidence.get("nws", {}), run_time) if 0 <= lag <= 7 else None
-                if run_time and date == run_time.date() and run_time.hour >= 9:
+                score, warnings, reason, quality = assess(date, forecast, current, lag, timezone) if day else (None, [], None, None)
+                trip = itinerary(travel_config, resort, date, evidence.get("nws", {}), run_time) if not watch_only and 0 <= lag <= 7 else None
+                if local_run_time and date == local_run_time.date() and local_run_time.hour >= 9:
                     score = None
                     if day:
                         warnings.append("Today's ski window has already started")
                 rating = quality["surface"] if quality else "unverified"
                 rating_label = surface_label(rating)
                 status = " · ".join([rating_label, *warnings])
-                columns.append(f"{cell(day)}<br>**{status}**" if day else "—")
+                history_note = ""
+                if quality is None and history and date >= (run_time.date() if run_time else today):
+                    projection = project_day(history.get(resort["id"], {}), date, timezone, assess)
+                    thin = weak_start(current, run_time.date() if run_time else today, date)
+                    if projection or thin:
+                        projections[resort["id"], date.isoformat()] = (projection, thin)
+                        history_note = describe_projection(projection) if projection else "Insufficient historical coverage"
+                        if thin:
+                            history_note = f"Thin start ({thin}) · {history_note}"
+                column = f"{cell(day)}<br>**{status}**" if day else "—"
+                columns.append(f"{column}<br>{history_note}" if history_note else column)
                 weather_line = "Date passed" if lag < 0 else terminal_weather(day)
                 terminal_details.append(f"     {date:%a}  {weather_line}")
                 if day:
@@ -504,13 +565,17 @@ def render(resorts, evidence, run_time, starting_point, travel_config):
                     terminal_details.append(fill(day_status, width=100,
                                                  initial_indent=" " * 10, subsequent_indent=" " * 10))
                     LOG.debug("⛰️ %s %s · %s · %s", resort["name"], date, weather_line, day_status)
+                if history_note:
+                    terminal_details.append(fill(history_note, width=100,
+                                                 initial_indent=" " * 10, subsequent_indent=" " * 10))
                 if day or trip:
                     options.append({
                         "resort_id": resort["id"], "resort": resort["name"], "date": date.isoformat(),
                         "daily_weather": day, "warnings": warnings, "snow_and_temperature": reason,
                         "powder": quality, "surface": rating, "travel": trip, "score": score,
+                        "watch_only": watch_only,
                     })
-                if score is not None:
+                if score is not None and not watch_only:
                     candidates.append({
                         "date": date.isoformat(), "weekend": saturday.isoformat(), "name": resort["name"],
                         "place": resort["place"], "score": score, "reason": reason, "forecast": cell(day),
@@ -520,6 +585,8 @@ def render(resorts, evidence, run_time, starting_point, travel_config):
                     })
             details.append(f"| [{resort['name']}]({entry['weather']['source']}) | {' | '.join(columns)} |")
         coverage = "Near-term daily" if has_near else "Extended daily" if has_daily else "Daily unavailable"
+        if any(projection for projection, _ in projections.values()):
+            coverage = f"{coverage} + 3-season projection" if has_daily else "3-season projection"
         if regional_days:
             coverage += f" + CPC ({', '.join(regional_days)})"
         assessed = sum(option["daily_weather"] is not None for option in options)
@@ -541,12 +608,23 @@ def render(resorts, evidence, run_time, starting_point, travel_config):
             LOG.info("🎿 Best ski candidate: %s", recommendation)
         else:
             recommendation = "Skip or recheck; fresh snow and surface conditions need to qualify"
+            historical_watch = [
+                (resort["name"], day, projection)
+                for resort in resorts for day in (saturday, sunday)
+                if (entry := projections.get((resort["id"], day.isoformat())))
+                and (projection := entry[0]) and not entry[1] and projection["favorable_days"]
+            ]
+            if historical_watch and not has_near:
+                name, day, projection = max(historical_watch, key=lambda watch: (
+                    watch[2]["favorable_days"] / watch[2]["sample_days"], watch[2]["snow_in"],
+                ))
+                recommendation = f"Historical watch: {name}, {day:%A}. {describe_projection(projection)}"
         lines.append(f"| {label} | {recommendation} | {coverage} |")
         summaries.append({"weekend": label, "dates": (saturday, sunday), "coverage": coverage,
-                          "options": options, "condition_mix": mix})
+                          "options": options, "condition_mix": mix, "projections": projections})
         icon = "✅" if candidates else "🔎"
         terminal.extend(["", f"📅 {label} · {coverage}", f"  {icon} {recommendation}"])
-        if has_daily:
+        if has_daily or projections:
             terminal.extend(terminal_details)
     lines += ["", "Daily cells show high/low °F, inches of snow and rain, and maximum gust in mph. **—** means unavailable. Days 8–16 carry lower confidence.", *details,
               "", "## Regional outlook", ""]
@@ -557,6 +635,11 @@ def render(resorts, evidence, run_time, starting_point, travel_config):
     else:
         lines.append(f"[NOAA CPC outlook]({CPC}) could not be retrieved or dated during this run.")
     lines += ["", "Regional temperature and precipitation odds apply to the dates shown. Later dates stay on the watchlist until coverage reaches them.",
+              "", "## Three-season projections", "",
+              f"[Open-Meteo ECMWF IFS archive]({HISTORY_SOURCE}) supplies modeled weather for the same time of year "
+              "at each resort. Projections use three earlier seasons and up to 15 matched days per season. "
+              "Grouped days can share a storm. The sample counts describe the historical record. "
+              "Projections are planning guidance. Ski-day picks and booking decisions require live evidence.",
               "", "## How to read the pick", "",
               "A pick needs at least 2 inches of fresh snow by 9 am and a ski window of 9 am–3 pm at or below freezing. Rain while skiing, freezing precipitation, or rain or thaw followed by a freeze blocks the pick. Ski-day forecasts use approximate mountain elevations. Check the resort surface report for actual conditions.", ""]
     if outlook.get("start"):
@@ -665,7 +748,7 @@ def main():
     LOG.info("📍 Loaded %d resorts for trips from %s", len(resorts), starting_point)
     estimates_from = travel_config["drive_estimates_from"]
     stay = lodging_stay(run_time.date(), args)
-    searches = lodging_searches(resorts, starting_point, estimates_from, *stay)
+    searches = lodging_searches(resorts, *stay)
     lodging_report, lodging_terminal = lodging_sections(
         searches, stay, data_dir, args.open_airbnb,
     )
@@ -679,7 +762,13 @@ def main():
             if cache.exists():
                 LOG.warning("⚠️ Live Open-Meteo forecasts unavailable. Loading cached resort evidence from %s", cache)
                 live_nws, live_regional = evidence["nws"], evidence["regional"]
+                live_resorts = evidence["resorts"]
                 evidence = json.loads(cache.read_text())["evidence"]
+                for resort_id, entry in evidence["resorts"].items():
+                    if resort_id in live_resorts:
+                        live_report = live_resorts[resort_id]["conditions"]
+                        if any(live_report.get(field) for field in ("date", "base_depth", "surface", "trails", "lifts")):
+                            entry["conditions"] = live_report
                 evidence["nws"] = live_nws
                 if "start" in live_regional:
                     evidence["regional"] = live_regional
@@ -697,7 +786,9 @@ def main():
     LOG.info("🕒 Evidence dated %s", evidence["as_of"])
     log_coverage(resorts, evidence)
     LOG.info("🔎 Comparing four weekends for fresh snow, surface risks, open terrain and NWS travel windows")
-    report, picks, terminal, summaries = render(resorts, evidence, run_time, starting_point, travel_config)
+    dates = [saturday + dt.timedelta(days=offset) for saturday in weekends(run_time.date()) for offset in range(2)]
+    history = load_seasons(data_dir, resorts, dates, run_time.date(), None if args.snapshot else fetch)
+    report, picks, terminal, summaries = render(resorts, evidence, run_time, starting_point, travel_config, history)
     live = args.snapshot is None and not evidence.get("refresh_error") and evidence["as_of"] == run_time.date().isoformat()
     if evidence["as_of"] != run_time.date().isoformat():
         LOG.warning("⚠️ Evidence is dated %s. Suppressing calendar picks for this run", evidence["as_of"])
@@ -712,13 +803,14 @@ def main():
     recommendation = recommendation_text(decision, evidence["as_of"])
     LOG.info("%s · %s", recommendation[0], recommendation[1])
     rows = calendar_rows(resorts, starting_point, estimates_from, summaries, stay[0], stay[1], searches)
-    add_calendar_details(picks, rows, resorts, starting_point, estimates_from, stay, run_time.date(),
+    add_calendar_details(picks, rows, resorts, stay, run_time.date(),
                          decision["option"], recommendation[0])
     columns = calendar_weekends(resorts, starting_point, estimates_from, summaries, weekends(run_time.date())[:3],
                                 run_time.date(), stay[2])
     generated_at = now()
+    snow_reports = [evidence["resorts"][resort["id"]]["conditions"] for resort in resorts]
     write(args.output / MARKDOWN_NAME, calendar_markdown(
-        columns, starting_point, evidence["as_of"], stay[2], generated_at=generated_at,
+        columns, starting_point, evidence["as_of"], stay[2], snow_reports, generated_at=generated_at,
     ))
     LOG.info("🗓️ Wrote %s", MARKDOWN_NAME)
     if next_pick:
@@ -778,7 +870,7 @@ def main():
         note.extend([f"[{context['name']}]({context['source']}) · {context['summary']}", ""])
     write(args.output / "AI-NOTES.md", "\n".join(note) + "\n")
     LOG.info("📄 Wrote AI-NOTES.md")
-    publish_if_configured(args.output)
+    publish_result = publish_if_configured(args.output)
     print("\n".join([heading, "", *recommendation, "", "🚗 Estimated drive times from " + starting_point,
                      *drive_time_table(resorts, starting_point, estimates_from), "", "🏠 Airbnb condos",
                      *lodging_terminal, "", *week_lines, "", event_line,
@@ -786,7 +878,8 @@ def main():
     if args.details:
         print(f"\n{terminal}")
     LOG.info("🏁 SkiPlan finished in %.1f seconds", time.monotonic() - timer)
+    return 1 if publish_result is False else 0
 
 
 if __name__ == "__main__":
-    main()
+    raise SystemExit(main())

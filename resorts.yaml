@@ -15,6 +15,7 @@ waypoints:
   White River Junction: {name: "White River Junction, VT", lat: 43.648, lon: -72.319}
   St. Johnsbury: {name: "St. Johnsbury, VT", lat: 44.419, lon: -72.015}
   Newport: {name: "Newport, VT", lat: 44.937, lon: -72.205}
+  Burlington: {name: "Burlington, VT", lat: 44.476, lon: -73.212}
 
 # Weather points use approximate on-mountain elevations, in meters. Drive times use drive_to.
 resorts:
@@ -80,3 +81,29 @@ resorts:
     lon: -72.521
     elevation_m: 900
     report: https://digital.jaypeakresort.com/conditions/snow-report/
+
+  - id: tremblant
+    route: [Worcester, Greenfield, Brattleboro, White River Junction, Burlington]
+    prefer_overnight: true
+    name: Mont Tremblant
+    place: Mont-Tremblant, QC, Canada
+    drive_to: 1000 Chemin des Voyageurs, Mont-Tremblant, QC J8E 1T1, Canada
+    drive: Québec road trip
+    lat: 46.213
+    lon: -74.566
+    elevation_m: 725
+    report: https://www.tremblant.ca/mountain-village/mountain-report
+    fallback: https://www.onthesnow.com/quebec/tremblant/skireport
+
+  - id: steamboat
+    name: Steamboat
+    place: Steamboat Springs, CO
+    drive_to: 2305 Mount Werner Circle, Steamboat Springs, CO 80487
+    drive: Colorado destination watch
+    watch_only: true
+    timezone: America/Denver
+    lat: 40.458
+    lon: -106.769
+    elevation_m: 2768
+    report: https://www.steamboat.com/the-mountain/mountain-report
+    fallback: https://www.onthesnow.com/colorado/steamboat/skireport

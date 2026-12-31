@@ -1,5 +1,6 @@
 """Package the generated calendar outlook and update its native Google Doc."""
 import argparse
+from datetime import date
 import json
 import logging
 from pathlib import Path
@@ -7,7 +8,8 @@ import re
 from xml.sax.saxutils import escape, quoteattr
 from zipfile import ZIP_DEFLATED, ZipFile
 
-from calendar_outlook import MARKDOWN_NAME
+from brochure import THEMES, cover_html, edition, illustrated_line
+from calendar_outlook import EXPLORE_HEADING, MARKDOWN_NAME
 from google_browser import BrowserPublishError, replace_document
 
 LOG = logging.getLogger(__name__)
@@ -16,7 +18,7 @@ CONFIG_NAME = "google-outlook.json"
 WORD = "http://schemas.openxmlformats.org/wordprocessingml/2006/main"
 OFFICE_RELS = "http://schemas.openxmlformats.org/officeDocument/2006/relationships"
 PACKAGE_RELS = "http://schemas.openxmlformats.org/package/2006/relationships"
-AIRBNB_LINK = re.compile(r"\[([^\]]+)\]\((https://www\.airbnb\.com/[^)]+)\)")
+CELL_LINK = re.compile(r"\[([^\]]+)\]\((https://[^)]+)\)")
 
 
 def read_calendar_report(path):
@@ -46,7 +48,7 @@ def paragraph(content, size=20, *, strong=False, color="172F40", link=None):
 
 
 def table_xml(rows, relationships):
-    widths = (1500, 1350, 3670, 3670, 3670)
+    widths = (2400, 1350, 3370, 3370, 3370)
     grid = "".join(f'<w:gridCol w:w="{width}"/>' for width in widths)
     table = [f'<w:tbl><w:tblPr><w:tblW w:w="{sum(widths)}" w:type="dxa"/>'
              '<w:tblLayout w:type="fixed"/></w:tblPr>', f"<w:tblGrid>{grid}</w:tblGrid>"]
@@ -57,8 +59,8 @@ def table_xml(rows, relationships):
         for cell_index, (cell, width) in enumerate(zip(row, widths)):
             table.append(f'<w:tc><w:tcPr><w:tcW w:w="{width}" w:type="dxa"/>'
                          f'<w:shd w:fill="{fill}"/></w:tcPr>')
-            for part in cell.split("<br>"):
-                match = AIRBNB_LINK.fullmatch(part)
+            for line_index, part in enumerate(cell.split("<br>")):
+                match = CELL_LINK.fullmatch(part)
                 if match:
                     link_id = f"link{len(relationships)}"
                     relationships.append(
@@ -67,7 +69,7 @@ def table_xml(rows, relationships):
                     )
                     table.append(paragraph(match[1], 18, color="095F60", link=link_id))
                 else:
-                    table.append(paragraph(part, 18, strong=heading or cell_index == 0,
+                    table.append(paragraph(part, 18, strong=heading or (cell_index == 0 and line_index == 0),
                                            color="FFFFFF" if heading else "172F40"))
             table.append("</w:tc>")
         table.append("</w:tr>")
@@ -102,32 +104,62 @@ def make_docx(report_dir, destination):
 
 
 def browser_content(report_dir):
-    title, heading, rows = read_calendar_report(report_dir / MARKDOWN_NAME)
-    html = [f"<h1>{escape(title)}</h1>", *(f"<p>{escape(line)}</p>" for line in heading),
-            '<table style="border-collapse: collapse">']
-    text = [title, *heading]
+    report = report_dir / MARKDOWN_NAME
+    title, heading, rows = read_calendar_report(report)
+    generated = next((line for line in heading if line.startswith("Outlook generated ")), "")
+    theme = edition(date.fromisoformat(generated.split()[2]) if generated else date.today())
+    name, ink, tint = THEMES[theme]
+    html = [
+        f'<p align="center" style="text-align:center; margin:0">{cover_html(theme)}</p>',
+        f'<p style="font: bold 10pt Arial; color:{ink}; margin:5pt 0">{escape(name.upper())}</p>',
+        f'<h1 style="font: bold 31pt Georgia; color:{ink}; margin:0 0 6pt">{escape(title)}</h1>',
+        *(f'<p style="font: 9pt Arial; color:#344451; margin:2pt 0">{escape(line)}</p>' for line in heading),
+        '<table style="border-collapse:collapse; width:936px">',
+    ]
+    text = [name.upper(), title, *heading]
     links = []
     for index, row in enumerate(rows):
         tag = "th" if index == 0 else "td"
-        html.append("<tr>")
-        for cell in row:
+        html.append('<tr style="break-inside:avoid; page-break-inside:avoid">')
+        for cell_index, cell in enumerate(row):
             parts = []
-            for line in cell.split("<br>"):
-                match = AIRBNB_LINK.fullmatch(line)
+            for line_index, line in enumerate(cell.split("<br>")):
+                match = CELL_LINK.fullmatch(line)
                 if match:
                     label, url = match.groups()
                     links.append(url)
-                    parts.append(f"<a href={quoteattr(url)}>{escape(label)}</a>")
+                    parts.append(f'<a style="color:{ink}" href={quoteattr(url)}>{escape(label)}</a>')
                     text.append(label)
                 else:
-                    parts.append(escape(line))
-                    text.append(line)
+                    styled, label = illustrated_line(line)
+                    if index == 0:
+                        styled = f'<strong style="color:#ffffff">{styled}</strong>'
+                    elif cell_index == 0 and line_index == 0:
+                        styled = f'<strong style="font: bold 12pt Georgia; color:{ink}">{styled}</strong>'
+                    parts.append(styled)
+                    text.append(label)
+            fill = ink if index == 0 else tint if cell_index == 0 or index % 2 else "#ffffff"
+            color = "#ffffff" if index == 0 else "#172f40"
+            width = (192, 90, 218, 218, 218)[cell_index]
             html.append(
-                f'<{tag} style="border: 1px solid #89959c; padding: 5px; vertical-align: top">'
+                f'<{tag} width="{width}" bgcolor="{fill}" style="width:{width}px; background-color:{fill}; '
+                f'color:{color}; border:1px solid #c5d2da; padding:6px; vertical-align:top; font:9pt Arial">'
                 + "<br>".join(parts) + f"</{tag}>"
             )
         html.append("</tr>")
     html.append("</table>")
+    _, _, footer = report.read_text(encoding="utf-8").partition(f"\n## {EXPLORE_HEADING}\n")
+    destinations = [match.groups() for line in footer.splitlines()
+                    if line.startswith("- ") and (match := CELL_LINK.fullmatch(line[2:]))]
+    if destinations:
+        html.append(f'<h2 style="font: bold 18pt Georgia; color:{ink}">{escape(EXPLORE_HEADING)}</h2>')
+        text.append(EXPLORE_HEADING)
+        footer_links = []
+        for label, url in destinations:
+            footer_links.append(f'<a style="color:{ink}" href={quoteattr(url)}>{escape(label)}</a>')
+            links.append(url)
+        html.append('<p style="font: 9pt Arial">' + " &nbsp;·&nbsp; ".join(footer_links) + "</p>")
+        text.append(" · ".join(label for label, _ in destinations))
     return "".join(html), "\n".join(text), links
 
 
@@ -144,7 +176,7 @@ def read_publish_config(report_dir):
 def publish_if_configured(report_dir):
     if not (report_dir / ".build" / CONFIG_NAME).is_file():
         LOG.info("Google Docs publishing skipped. Set the destination in .build/%s.", CONFIG_NAME)
-        return False
+        return None
     try:
         document_id, folder_id = read_publish_config(report_dir)
         html, text, links = browser_content(report_dir)

@@ -23,7 +23,7 @@ def advise(weekends, run_time, live):
     first_day = today if run_time.hour < 9 else today + dt.timedelta(days=1)
     first_date = first_day.isoformat()
     upcoming = [
-        [option for option in week["options"] if option["date"] >= first_date]
+        [option for option in week["options"] if option["date"] >= first_date and not option.get("watch_only")]
         for week in weekends
     ]
     upcoming = [week for week in upcoming if week]

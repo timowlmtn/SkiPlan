@@ -27,7 +27,7 @@ Run `python3 scripts/forecast.py --details` to also show the full weather compar
 
 ## Airbnb condo searches
 
-The reports include Airbnb searches for resorts with a saved drive time over two hours. The links open with **Ski-in/Ski-out**, **Entire home**, and **Apartment** selected. The default stay is Friday to Sunday for two adults. Confirm that the condo provides ski access to the intended resort.
+The reports include Airbnb searches for every resort in `resorts.yaml`. Use `City, State` for U.S. resorts and `City, Region, Country` for resorts elsewhere. The links open with **Ski-in/Ski-out**, **Entire home**, and **Apartment** selected. The default stay is Friday to Sunday for two adults. Confirm that the condo provides ski access to the intended resort.
 
 ```sh
 python3 scripts/forecast.py --open-airbnb
@@ -51,6 +51,12 @@ jay-peak,2027-01-01,2027-01-03,2,Example slopeside condo,385.00,https://www.airb
 
 Open **SKI-EVENT.md** to review the earliest qualifying weekend's best day or the tentative Airbnb stay dates before importing.
 
+## Three-season projections
+
+When reliable hourly forecasts are unavailable, SkiPlan estimates the likely surface using three prior seasons of [Open-Meteo ECMWF IFS historical weather](https://open-meteo.com/en/docs/historical-weather-api). The archive supplies hourly gridded weather at each configured resort. SkiPlan caches it in `.build/snow-history`.
+
+For each future ski date, SkiPlan compares the same calendar date plus or minus seven days in each season. It applies the usual 48-hour fresh-snow and local 9 am–3 pm weather rules to each matched day. Each season has equal weight in the most common surface rating and the median snow and temperature figures. Neighboring days can share the same storm, and the archive does not capture grooming or actual terrain openings. A recent snow report showing under 25% open trails or no lifts triggers a thin-start flag within the next 21 days. Historical projections never qualify a ski day or trigger a booking recommendation.
+
 ## Powder and winter travel
 
 - The [forecast surface scale](OUTLOOK.md#forecast-surface-scale) runs from **Hard pass**, **Skating-rink risk** and **Veritable slop risk** through **Groomer gamble**, **Fresh turns** and **Epic blower potential**. The labels describe the forecast. Snow, terrain and NWS travel checks determine the booking verdict. Use resort reports for observed surfaces such as corn, death cookies and grooming. [POWDER’s snow-report guide](https://www.powder.com/how-to/how-to-read-a-snow-report) · [SKI’s ode to bad snow](https://www.skimag.com/adventure/ode/skiing-bad-snow-conditions/) · [SKI’s guide to spring corn](https://www.skimag.com/performance/instruction/spring-skiing-tips)
@@ -61,7 +67,9 @@ Open **SKI-EVENT.md** to review the earliest qualifying weekend's best day or th
 
 ## Calendar outlook
 
-`make` generates [CALENDAR-OUTLOOK.md](CALENDAR-OUTLOOK.md) with one column for each of the next three ski weekends and a one-way drive estimate for each resort. Each weekend cell shows Saturday’s snow forecast and a dated Airbnb search for resorts over two hours away. 🎲 Feeling lucky, pal? means there is too little forecast data to rate Saturday’s snow. Searches are normally Friday–Sunday and use the configured guest count.
+`make` generates [CALENDAR-OUTLOOK.md](CALENDAR-OUTLOOK.md) with one column for each of the next three ski weekends and a one-way drive estimate for each resort. Each weekend cell shows Saturday’s forecast or three-season projection and a dated Airbnb search. 🎲 Feeling lucky, pal? flags a thin start based on a recent report. Searches are normally Friday–Sunday and use the configured guest count.
+
+Below each resort name, the outlook shows the reported base depth, surface conditions, open terrain, and a link to the dated snow report when available. It labels missing values and undated reports.
 
 The `.ics` file contains a tentative ski day when one qualifies. Otherwise it holds the Airbnb planning dates from check-in through the final night, with the ski recommendation, drive times and search links. Both events are marked free. In Google Calendar on a computer, use **Settings → Import & export** to import `SKI-EVENT.ics` when you decide to add the event. On macOS, open the `.ics` file or use `python3 scripts/calendar_note.py` to preview a qualifying ski day. [Google Calendar import help](https://support.google.com/calendar/answer/37118) · [EventKit notes](https://developer.apple.com/documentation/eventkit/ekcalendaritem/notes)
 
@@ -80,6 +88,8 @@ make requirements
 make tokens
 .venv/bin/python scripts/publish_outlook.py --publish
 ```
+
+The Google Doc rotates its cover by the report date in Eastern time. It uses MLK and Presidents’ Day artwork on the respective Friday–Monday weekends, Valentine’s artwork on February 14, and St. Patrick’s and pond-skimming artwork in March and April. The report ends with links to more ski areas. Mont Tremblant appears in the regional comparison. Steamboat uses Colorado ski hours and appears as a destination watch.
 
 ## Schedule a daily refresh on macOS
 
